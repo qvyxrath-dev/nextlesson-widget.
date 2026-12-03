@@ -1,0 +1,185 @@
+
+name: Build APK
+
+on:
+  workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/nextlesson/widget
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/xml
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "NextLesson"
+          include(":app")
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.6.1' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.nextlesson.widget'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.nextlesson.widget'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="NextLesson" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <receiver android:name=".TimerWidget" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+                      </intent-filter>
+                      <meta-data android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_info"/>
+                  </receiver>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/widget_info.xml <<'EOF'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="250dp"
+              android:minHeight="100dp"
+              android:updatePeriodMillis="1800000"
+              android:initialLayout="@layout/widget"
+              android:resizeMode="horizontal|vertical"
+              android:widgetCategory="home_screen"/>
+          EOF
+
+          cat > app/src/main/res/layout/widget.xml <<'EOF'
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="vertical"
+              android:padding="16dp"
+              android:background="#171717"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+              <TextView
+                  android:id="@+id/lesson"
+                  android:text="Next lesson"
+                  android:textColor="#FFFFFF"
+                  android:textSize="16sp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"/>
+              <Chronometer
+                  android:id="@+id/timer"
+                  android:textColor="#FFFFFF"
+                  android:textSize="30sp"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"/>
+          </LinearLayout>
+          EOF
+
+          cat > app/src/main/java/com/nextlesson/widget/TimerWidget.java <<'EOF'
+          package com.nextlesson.widget;
+
+          import android.appwidget.AppWidgetProvider;
+          import android.appwidget.AppWidgetManager;
+          import android.content.Context;
+          import android.widget.RemoteViews;
+          import android.os.SystemClock;
+          import java.util.Calendar;
+
+          public class TimerWidget extends AppWidgetProvider {
+              @Override
+              public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+                  Calendar now = Calendar.getInstance();
+                  int day = now.get(Calendar.DAY_OF_WEEK);
+                  int hour = now.get(Calendar.HOUR_OF_DAY);
+                  int minute = now.get(Calendar.MINUTE);
+                  int current = hour * 60 + minute;
+
+                  int[][] times = {
+                      {510,555},{565,610},{630,675},
+                      {695,740},{750,795},{805,850}
+                  };
+
+                  String[] names = {"1-й урок","2-й урок","3-й урок","4-й урок","5-й урок","6-й урок"};
+
+                  int index = -1;
+                  int target = -1;
+                  String label = "Уроки закончились";
+
+                  if (day >= Calendar.MONDAY && day <= Calendar.SATURDAY) {
+                      for (int i = 0; i < times.length; i++) {
+                          if (current < times[i][0]) {
+                              index = i;
+                              target = times[i][0];
+                              label = "До начала: " + names[i];
+                              break;
+                          }
+                          if (current < times[i][1]) {
+                              index = i;
+                              target = times[i][1];
+                              label = "До конца: " + names[i];
+                              break;
+                          }
+                      }
+                  }
+
+                  if (target < 0) {
+                      label = "Уроки закончились";
+                  }
+
+                  long remaining = target < 0 ? 0 :
+                      (target - current) * 60000L - now.get(Calendar.SECOND) * 1000L;
+
+                  for (int id : ids) {
+                      RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget);
+                      views.setTextViewText(R.id.lesson, label);
+                      if (target >= 0) {
+                          views.setChronometer(R.id.timer,
+                              SystemClock.elapsedRealtime() + remaining, null, true);
+                          views.setChronometerCountDown(R.id.timer, true);
+                      } else {
+                          views.setTextViewText(R.id.timer, "--:--");
+                      }
+                      manager.updateAppWidget(id, views);
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: |
+          gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextLesson-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
